@@ -33,6 +33,10 @@
   --rd-button-icon: #cbd5e1;
   --rd-on-accent: #fff;
   --rd-highlight-dot: var(--rd-accent);
+  --rd-weeknum: #60a5fa;
+  --rd-weeknum-muted: #4b5563;
+  --rd-weeknum-divider: #343b48;
+  --rd-weeknum-bg: #2d3544;
   background: var(--rd-bg);
   border: 1px solid var(--rd-border);
   box-sizing: border-box;
@@ -65,6 +69,10 @@
   --rd-button-icon: #cbd5e1;
   --rd-on-accent: #fff;
   --rd-highlight-dot: var(--rd-accent);
+  --rd-weeknum: #60a5fa;
+  --rd-weeknum-muted: #4b5563;
+  --rd-weeknum-divider: #343b48;
+  --rd-weeknum-bg: #2d3544;
 }
 .RollDate__container.RollDate__theme_dark {
   --rd-time-item-h: 28px;
@@ -88,6 +96,10 @@
   --rd-button-icon: #fff;
   --rd-on-accent: #fff;
   --rd-highlight-dot: var(--rd-accent);
+  --rd-weeknum: #609ef1;
+  --rd-weeknum-muted: #515252;
+  --rd-weeknum-divider: #626262;
+  --rd-weeknum-bg: #3e3e3e;
 }
 .RollDate__container.RollDate__theme_dark .RollDate__time__viewport::before {
   border-color: var(--rd-hover-border);
@@ -126,6 +138,10 @@
   --rd-button-icon: #334155;
   --rd-on-accent: #fff;
   --rd-highlight-dot: var(--rd-accent);
+  --rd-weeknum: #4f8ff7;
+  --rd-weeknum-muted: #a1aab8;
+  --rd-weeknum-divider: #d8dde6;
+  --rd-weeknum-bg: #f3f6fb;
 }
 .RollDate__container.RollDate__theme_light .RollDate__time__viewport::before {
   border-color: var(--rd-hover-border);
@@ -143,7 +159,7 @@
   background: var(--rd-hover-bg);
 }
 .RollDate__container.RollDate__calendar__type--days .RollDate__calendar__header {
-  display: flex;
+  display: grid;
 }
 .RollDate__container.RollDate__calendar__type--days .RollDate__calendar__days {
   display: grid;
@@ -301,8 +317,23 @@
   display: none;
   flex: 0 0 auto;
   grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
   margin-bottom: 8px;
   color: var(--rd-weekday);
+}
+.RollDate__calendar__header--week-numbers {
+  grid-template-columns: var(--rd-weeknum-w, 28px) repeat(7, 1fr);
+}
+.RollDate__calendar__header__weeknum {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 24px;
+  margin-right: -1px;
+  border-right: 1px solid var(--rd-weeknum-divider);
 }
 .RollDate__calendar__header__weekday {
   display: flex;
@@ -329,6 +360,49 @@
   opacity: 0;
   pointer-events: none;
   transition: transform 0.3s, opacity 0.3s;
+}
+.RollDate__calendar__days--week-numbers {
+  grid-template-columns: var(--rd-weeknum-w, 28px) repeat(7, 1fr);
+}
+.RollDate__calendar__weeknum {
+  appearance: none;
+  -webkit-appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 100%;
+  height: 40px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: var(--rd-weeknum-bg);
+  border-right: 1px solid var(--rd-weeknum-divider);
+  font: inherit;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  color: var(--rd-weeknum-muted);
+  pointer-events: none;
+  user-select: none;
+}
+.RollDate__calendar__weeknum--active {
+  color: var(--rd-weeknum);
+  font-weight: 700;
+  background: color-mix(in srgb, var(--rd-weeknum) 18%, var(--rd-weeknum-bg));
+}
+.RollDate__calendar__weeknum--selectable {
+  pointer-events: auto;
+  cursor: pointer;
+}
+.RollDate__calendar__weeknum--selectable:hover {
+  color: var(--rd-weeknum);
+  background: color-mix(in srgb, var(--rd-weeknum) 28%, var(--rd-weeknum-bg));
+}
+.RollDate__calendar__weeknum--selectable:focus-visible {
+  outline: 2px solid var(--rd-weeknum);
+  outline-offset: 1px;
 }
 .RollDate__calendar__months, .RollDate__calendar__years {
   width: 100%;
@@ -394,7 +468,7 @@
 }
 .RollDate__calendar__day--range-selected {
   background: var(--rd-range-muted);
-  color: var(--rd-on-accent);
+  color: var(--rd-text-primary);
   border-color: transparent;
   border-radius: 2px;
 }
@@ -402,18 +476,8 @@
   background: var(--rd-range-muted);
   border-color: transparent;
 }
-.RollDate__calendar__day--range-same-day {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--rd-on-accent) 35%, transparent);
-}
-.RollDate__calendar__day--range-time-active {
-  box-shadow: 0 0 0 2px var(--rd-accent-strong);
-  z-index: 1;
-}
 .RollDate__calendar__day--active {
   color: var(--rd-text-primary);
-}
-.RollDate__calendar__day--range-first.RollDate__calendar__day--active, .RollDate__calendar__day--range-last.RollDate__calendar__day--active, .RollDate__calendar__day--range-selected.RollDate__calendar__day--active, .RollDate__calendar__day--range-same-day.RollDate__calendar__day--active {
-  color: var(--rd-on-accent);
 }
 .RollDate__calendar__day--active.RollDate__calendar__day--disabled {
   color: var(--rd-text-disabled);
@@ -604,19 +668,6 @@
 }
 .RollDate__time-panel {
   flex: 0 0 auto;
-}
-.RollDate__time-endpoint {
-  margin: 0 0 8px;
-  padding: 0 4px;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--rd-text-secondary);
-  text-align: center;
-}
-.RollDate__has-range-time .RollDate__time-endpoint:not([hidden]) {
-  display: block;
 }
 .RollDate__footer {
   flex: 0 0 auto;
@@ -896,6 +947,10 @@
   .RollDate__calendar__day {
     height: 36px;
     font-size: 13px;
+  }
+  .RollDate__calendar__weeknum {
+    height: 36px;
+    font-size: 10px;
   }
   .RollDate__calendar__month, .RollDate__calendar__year {
     font-size: 13px;

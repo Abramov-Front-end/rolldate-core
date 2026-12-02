@@ -104,6 +104,7 @@ new RollDate('#date-input', {
   use12Hour: true,
   timePosition: 'right',  // 'bottom' — mobile always bottom
   timeStep: 5,
+  showWeekNumbers: true, // week-number column; in multi/range, click a number to select the week
   scrollSpeed: 1,       // 0.7 slower, 1.5 faster, 0 = arrows/keyboard only
   minDate: '01.01.2020',
   maxDate: '31.12.2030',
@@ -164,6 +165,10 @@ Built-in themes keep the presets bar below the calendar. The matching button get
 | `setHighlightDates` / `highlightDate` / `unhighlightDate` | Day markers |
 
 Full API: https://rolldate.dev/docs
+
+## What's new in 1.5.0
+
+- **Week numbers** — `showWeekNumbers: true` adds a week-number column. Year-boundary weeks show the number for the visible month (Dec → 53, Jan → 1). In `multi` / `range`, clicking a week number selects the whole week.
 
 ## What's new in 1.4.0
 

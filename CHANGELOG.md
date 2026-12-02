@@ -2,6 +2,21 @@
 
 All notable changes to `@rolldate/core` are documented here.
 
+## [1.5.0] — 2026-12-02
+
+### Added
+
+- **`showWeekNumbers`** — optional week-number column before each week row (default `false`)
+- Year-boundary weeks swap the visible number with the visible month (Dec shows 53, Jan shows 1); both parts are kept in `data-week-parts`
+- Weeks that touch the visible month are highlighted and stay in sync while scrolling
+- In `multi` / `range`, clicking a week number selects the whole week
+- Distinct week-number styling (background, accent active colour, divider)
+
+### Fixed
+
+- Virtualized trimming removes week-number cells together with their days
+- Days-mode header uses `display: grid` so the 8-column week-numbers header stays aligned
+
 ## [1.4.1] — 2026-10-29
 
 ### Fixed

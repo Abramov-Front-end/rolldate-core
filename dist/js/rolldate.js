@@ -226,6 +226,85 @@ var RollDate = (function () {
         return new Date(date.getFullYear(), date.getMonth(), date.getDate() + diff)
     }
 
+    const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+    /**
+     * Week-of-year for a date's calendar year.
+     * Week 1 is the week that contains 1 Jan; weeks follow `startWeekFromMonday`.
+     * A year can have 52 or 53 weeks.
+     */
+    function getYearWeekNumber(date, startMonday = true) {
+        const day = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+        const year = day.getFullYear();
+        const weekStart = adjustToWeekStart(day, startMonday);
+        const firstWeekStart = adjustToWeekStart(new Date(year, 0, 1), startMonday);
+        return Math.floor((weekStart - firstWeekStart) / MS_PER_DAY / 7) + 1
+    }
+
+    /**
+     * Week-number parts for a 7-day calendar row.
+     * Same calendar year → one part. Year boundary → old-year week + new-year week.
+     */
+    function getWeekNumberParts(weekDates, startMonday = true) {
+        const days = weekDates
+            .map(item => (item instanceof Date ? item : item?.date))
+            .filter(Boolean)
+            .map(d => new Date(d.getFullYear(), d.getMonth(), d.getDate()))
+            .sort((a, b) => a - b);
+
+        if (!days.length) return []
+
+        const first = days[0];
+        const last = days[days.length - 1];
+        if (first.getFullYear() === last.getFullYear()) {
+            return [{ text: String(getYearWeekNumber(first, startMonday)), year: first.getFullYear() }]
+        }
+
+        let lastOld = first;
+        let firstNew = last;
+        for (const day of days) {
+            if (day.getFullYear() === first.getFullYear()) lastOld = day;
+            else if (day.getFullYear() === last.getFullYear() && firstNew === last) firstNew = day;
+        }
+
+        return [
+            { text: String(getYearWeekNumber(lastOld, startMonday)), year: lastOld.getFullYear() },
+            { text: String(getYearWeekNumber(firstNew, startMonday)), year: firstNew.getFullYear() }
+        ]
+    }
+
+    /** Which dual-label parts belong to the visible month (by calendar year of that side). */
+    function weekNumberPartActive(partYear, weekDates, viewYear, viewMonth) {
+        return weekDates.some(item => {
+            const d = item instanceof Date ? item : item?.date;
+            return d
+                && d.getFullYear() === partYear
+                && d.getFullYear() === viewYear
+                && d.getMonth() === viewMonth
+        })
+    }
+
+    /**
+     * Visible week-number text for the current month.
+     * Year-boundary weeks swap `53` ↔ `1` (no slash) as the view month changes.
+     */
+    function resolveVisibleWeekNumber(parts, weekDates, viewYear, viewMonth) {
+        if (!parts?.length) return { text: '', active: false, part: null }
+
+        const activePart = parts.find(part =>
+            weekNumberPartActive(part.year, weekDates, viewYear, viewMonth)
+        );
+        const shown = activePart
+            || parts.find(part => part.year === viewYear)
+            || parts[0];
+
+        return {
+            text: shown.text,
+            active: Boolean(activePart),
+            part: shown
+        }
+    }
+
     function startOfDay(date) {
         return new Date(date.getFullYear(), date.getMonth(), date.getDate())
     }
@@ -540,6 +619,8 @@ var RollDate = (function () {
             this.$container = options.container;
             this.$trigger = options.trigger;
             this.startWeekFromMonday = options.startWeekFromMonday;
+            this.showWeekNumbers = Boolean(options.showWeekNumbers);
+            this.selectType = options.selectType || 'single';
             this.monthsNames = options.monthsNames;
             this.monthsShortNames = options.monthsShortNames;
             this.weekDays = Array.isArray(options.weekDays) && options.weekDays.length === 7
@@ -557,7 +638,7 @@ var RollDate = (function () {
 
         init() {
             const timePanelHtml = this.enableTime
-                ? '<div class="RollDate__time-separator" aria-hidden="true"></div><div class="RollDate__time-panel"><div class="RollDate__time-endpoint" hidden></div><div class="RollDate__time"></div></div>'
+                ? '<div class="RollDate__time-separator" aria-hidden="true"></div><div class="RollDate__time-panel"><div class="RollDate__time"></div></div>'
                 : '';
 
             const footerHtml = this.hasFooter ? `
@@ -587,12 +668,12 @@ var RollDate = (function () {
                         </button>
                     </div>
                 </div>
-                <div class="RollDate__calendar__header">
+                <div class="RollDate__calendar__header${this.showWeekNumbers ? ' RollDate__calendar__header--week-numbers' : ''}">
                   ${this.#dayHeaders()}
                 </div>
                 <div class="RollDate__calendar__body">
                   <div class="RollDate__calendar__scrollblock">
-                      <div class="RollDate__calendar__days"></div>
+                      <div class="RollDate__calendar__days${this.showWeekNumbers ? ' RollDate__calendar__days--week-numbers' : ''}"></div>
                       <div class="RollDate__calendar__months"></div>
                       <div class="RollDate__calendar__years"></div>
                   </div>
@@ -612,12 +693,32 @@ var RollDate = (function () {
 
         #dayHeaders() {
             const weekDays = this.weekDays;
-            let header = '';
+            let header = this.showWeekNumbers
+                ? '<div class="RollDate__calendar__header__weeknum" aria-hidden="true"></div>'
+                : '';
             const startIndex = Number(this.startWeekFromMonday);
             for (let i = startIndex; i < 7 + startIndex; i++) {
                 header += `<div class="RollDate__calendar__header__weekday">${weekDays[i % 7]}</div>`;
             }
             return header
+        }
+
+        #weekNumberCell(weekItems, viewYear, viewMonth) {
+            const parts = getWeekNumberParts(weekItems, this.startWeekFromMonday);
+            if (!parts.length) return ''
+
+            const visible = resolveVisibleWeekNumber(parts, weekItems, viewYear, viewMonth);
+            const activeClass = visible.active ? ' RollDate__calendar__weeknum--active' : '';
+            const selectable = this.selectType === 'multi' || this.selectType === 'range';
+            const selectableClass = selectable ? ' RollDate__calendar__weeknum--selectable' : '';
+            const partsAttr = parts.length > 1
+                ? ` data-week-parts="${escapeAttr(JSON.stringify(parts))}"`
+                : '';
+
+            if (!selectable) {
+                return `<div class="RollDate__calendar__weeknum${activeClass}"${partsAttr} aria-hidden="true">${visible.text}</div>`
+            }
+            return `<button type="button" class="RollDate__calendar__weeknum${activeClass}${selectableClass}"${partsAttr} aria-label="Select week ${escapeAttr(visible.text)}">${visible.text}</button>`
         }
 
         highlightDotsHtml(colors = []) {
@@ -648,11 +749,19 @@ var RollDate = (function () {
             return `<span class="RollDate__calendar__day-dots" aria-hidden="true">${dots}${more}</span>`
         }
 
-        dates(array, selectedDates = [], selectType = 'single', getHighlight = () => null) {
+        dates(array, selectedDates = [], selectType = 'single', getHighlight = () => null, view = null) {
             let datesHtml = '';
             const today = new Date();
+            const viewYear = view?.year ?? today.getFullYear();
+            const viewMonth = view?.month ?? today.getMonth();
+            const showWeekNumbers = this.showWeekNumbers;
 
             for (let i = 0; i < array.length; i++) {
+                if (showWeekNumbers && i % 7 === 0) {
+                    const weekItems = array.slice(i, i + 7);
+                    datesHtml += this.#weekNumberCell(weekItems, viewYear, viewMonth);
+                }
+
                 const date = array[i].date;
                 const disabledClass = array[i].disabled ? 'RollDate__calendar__day--disabled' : '';
                 const highlight = getHighlight(date);
@@ -1168,6 +1277,10 @@ var RollDate = (function () {
                         date => {
                             const colors = this.ctx.getHighlightColors?.(date);
                             return colors?.length ? { colors } : null
+                        },
+                        {
+                            year: this.ctx.data.current_year,
+                            month: this.ctx.data.current_month
                         }
                     ),
                     block: this.ctx.dom.$days_block
@@ -1322,11 +1435,20 @@ var RollDate = (function () {
             }
 
             const oldHeight = block.scrollHeight;
+            const toRemove = isUp ? items.slice(-remove) : items.slice(0, remove);
 
-            if (isUp) {
-                items.slice(-remove).forEach(item => item.remove());
+            // Week-number cells sit before each week of days. Drop them with the days
+            // or leftover weeknums shift the 8-column grid and appear mid-calendar.
+            if (period === 'day' && this.ctx.options.showWeekNumbers) {
+                const nodes = new Set();
+                for (const day of toRemove) {
+                    nodes.add(day);
+                    const prev = day.previousElementSibling;
+                    if (prev?.classList?.contains('RollDate__calendar__weeknum')) nodes.add(prev);
+                }
+                nodes.forEach(node => node.remove());
             } else {
-                items.slice(0, remove).forEach(item => item.remove());
+                toRemove.forEach(item => item.remove());
             }
 
             // Перераховуємо межі тільки з поточного DOM після trim, щоб уникнути "миготіння" і зациклення дозагрузки.
@@ -1911,13 +2033,6 @@ var RollDate = (function () {
         #focusAfterView = false
         #calendarKeyHandler = null
         #triggerListeners = []
-        /** Which range endpoint the shared time dial edits (`range` + `enableTime` only). */
-        #rangeTimeFocus = 'start'
-        /**
-         * After the first range day click both ends are seeded equal.
-         * The next day click adjusts the end (date-only may then auto-close).
-         */
-        #rangeAwaitingEndClick = false
 
         #clampDateToRange(date, minDate, maxDate) {
             if (!(date instanceof Date) || Number.isNaN(date.getTime())) return minDate
@@ -2180,115 +2295,6 @@ var RollDate = (function () {
             }
         }
 
-        #isRangeTimeMode() {
-            return this.options.selectType === 'range' && Boolean(this.options.enableTime)
-        }
-
-        /** First click: seed start=end (same date/time). Returns whether popup should close. */
-        #seedRangeBothEnds(date) {
-            const start = this.#applyTimeToDate(date);
-            this.#selectedDates = [start, new Date(start.getTime())];
-            this.#rangeAwaitingEndClick = true;
-            if (this.#isRangeTimeMode()) this.#setRangeTimeFocus('start');
-        }
-
-        /**
-         * Range day click model (alternating):
-         * 1) click → seed start=end (same day/time)
-         * 2) click → set end (>= start), or re-seed if earlier
-         * 3) click → new start=end again (so a later day can become start, e.g. 28–29 → click 29 → 29–29)
-         * 4) click → set end…
-         * Date-only may auto-close after step 2 when closeOnSelect is true.
-         * With time, stay open until Apply / outside click.
-         * @returns {boolean} whether the popup should close
-         */
-        #handleRangeDayClick(date) {
-            const clickStamp = this.#toDateStamp(date);
-
-            if (this.#selectedDates.length === 0 || this.#selectedDates.length === 1) {
-                this.#seedRangeBothEnds(date);
-                return false
-            }
-
-            // Completed pair — next click always starts a new range (both ends = clicked day).
-            // This is how a later day becomes the new start (not only earlier days).
-            if (!this.#rangeAwaitingEndClick) {
-                this.#seedRangeBothEnds(date);
-                return false
-            }
-
-            const firstDate = this.#selectedDates[0];
-            const firstStamp = this.#toDateStamp(firstDate);
-
-            // Awaiting end after a seed: earlier day re-seeds; same/later sets end.
-            if (clickStamp < firstStamp) {
-                this.#seedRangeBothEnds(date);
-                return false
-            }
-
-            this.#selectedDates = [firstDate, this.#resolveRangeEndDate(firstDate, date)];
-            this.#rangeAwaitingEndClick = false;
-            if (this.#isRangeTimeMode()) this.#setRangeTimeFocus('end');
-
-            return (
-                this.mode === 'popup' &&
-                this.options.closeOnSelect === true &&
-                !this.options.enableTime
-            )
-        }
-
-        #resolveRangeEndDate(firstDate, clickedDate) {
-            let endDate = this.#applyTimeToDate(clickedDate);
-            if (!this.#isRangeTimeMode()) return endDate
-            if (endDate.getTime() > firstDate.getTime()) return endDate
-            endDate = this.#defaultEndTimeAfter(firstDate);
-            if (this.#toDateStamp(clickedDate) === this.#toDateStamp(firstDate)) return endDate
-            endDate = this.#mergeDayAndClock(clickedDate, endDate.getHours(), endDate.getMinutes());
-            if (endDate.getTime() <= firstDate.getTime()) {
-                return this.#defaultEndTimeAfter(firstDate)
-            }
-            return endDate
-        }
-
-        #rangeTimeIndex() {
-            if (this.#rangeTimeFocus === 'end' && this.#selectedDates.length > 1) return 1
-            return 0
-        }
-
-        #mergeDayAndClock(dayDate, hours, minutes) {
-            return new Date(
-                dayDate.getFullYear(),
-                dayDate.getMonth(),
-                dayDate.getDate(),
-                hours,
-                minutes,
-                0,
-                0
-            )
-        }
-
-        /** Keep calendar day from `dayDate`, clock from `source` (Date / "… HH:mm" / dial). */
-        #preserveIncomingTime(dayDate, source) {
-            const day = dayDate instanceof Date
-                ? new Date(dayDate.getFullYear(), dayDate.getMonth(), dayDate.getDate())
-                : this.#normalizeDateInput(dayDate);
-            if (!day) return null
-            if (!this.options.enableTime) {
-                return new Date(day.getFullYear(), day.getMonth(), day.getDate(), 0, 0, 0, 0)
-            }
-            if (source instanceof Date && !Number.isNaN(source.getTime())) {
-                return this.#mergeDayAndClock(day, source.getHours(), source.getMinutes())
-            }
-            if (typeof source === 'string') {
-                const match = source.trim().match(/(\d{1,2}):(\d{2})\s*$/);
-                if (match) {
-                    return this.#mergeDayAndClock(day, Number(match[1]), Number(match[2]))
-                }
-            }
-            return this.#applyTimeToDate(day)
-        }
-
-        /** Stamp the shared time dial onto a calendar day. */
         #applyTimeToDate(date) {
             const d = new Date(date);
             if (!this.options.enableTime) return d
@@ -2298,52 +2304,6 @@ var RollDate = (function () {
             };
             d.setHours(time.hours, time.minutes, 0, 0);
             return d
-        }
-
-        #defaultEndTimeAfter(startDate) {
-            const stepMins = Math.max(Number(this.options.timeStep) || 1, 60);
-            return new Date(startDate.getTime() + stepMins * 60 * 1000)
-        }
-
-        #setRangeTimeFocus(focus, { syncDial = true, paint = true } = {}) {
-            this.#rangeTimeFocus = focus === 'end' ? 'end' : 'start';
-            if (syncDial) this.#syncTimePickerFromFocus();
-            if (paint) this.#paintRangeSelection();
-            this.#updateRangeTimeLabel();
-        }
-
-        #syncTimePickerFromFocus() {
-            if (!this.timePicker || !this.#isRangeTimeMode()) return
-            const idx = this.#rangeTimeIndex();
-            const date = this.#selectedDates[idx] || this.#selectedDates[0];
-            if (!(date instanceof Date) || Number.isNaN(date.getTime())) return
-            this.timePicker.setTime(date.getHours(), date.getMinutes());
-        }
-
-        #updateRangeTimeLabel() {
-            const label = this.dom?.$timeEndpointLabel;
-            if (!label) return
-            if (!this.#isRangeTimeMode()) {
-                label.hidden = true;
-                label.textContent = '';
-                return
-            }
-            label.hidden = false;
-            label.textContent = this.#rangeTimeFocus === 'end' ? 'End' : 'Start';
-        }
-
-        #normalizeRangeTimeBeforeClose() {
-            if (!this.#isRangeTimeMode() || this.#selectedDates.length < 2) return
-            const start = this.#selectedDates[0];
-            let end = this.#selectedDates[1];
-            if (!(start instanceof Date) || !(end instanceof Date)) return
-            if (end.getTime() <= start.getTime()) {
-                end = this.#defaultEndTimeAfter(start);
-                this.#selectedDates[1] = end;
-                this.#updateInputValue();
-                this.#notifySelectionChange();
-                this.#paintRangeSelection();
-            }
         }
 
         #formatDateTime(date) {
@@ -2409,14 +2369,12 @@ var RollDate = (function () {
                 this.clearSelection();
                 return
             }
-            if (cfg.action === 'apply' || cfg.action === 'close') {
-                this.#normalizeRangeTimeBeforeClose();
+            if (cfg.action === 'close') {
                 this.close({ restoreFocus: true });
                 return
             }
             if (typeof cfg.onClick === 'function') {
                 cfg.onClick(this);
-                return
             }
         }
 
@@ -2505,18 +2463,10 @@ var RollDate = (function () {
             if (!range) return
             const [start, end] = range;
 
-            if (this.#isRangeTimeMode()) {
-                this.#selectedDates = [
-                    this.#preserveIncomingTime(start, start),
-                    this.#preserveIncomingTime(end, end)
-                ];
-                this.#setRangeTimeFocus('start');
-            } else {
-                this.#selectedDates = [
-                    this.#applyTimeToDate(start),
-                    this.#applyTimeToDate(end)
-                ];
-            }
+            this.#selectedDates = [
+                this.#applyTimeToDate(start),
+                this.#applyTimeToDate(end)
+            ];
             this.#notifySelectionChange();
             this.#updateInputValue();
             this.#paintRangeSelection();
@@ -2533,15 +2483,9 @@ var RollDate = (function () {
                 scrollSpeed: this.options.scrollSpeed,
                 onChange: () => {
                     if (!this.#selectedDates.length) return
-                    if (this.#isRangeTimeMode()) {
-                        const idx = Math.min(this.#rangeTimeIndex(), this.#selectedDates.length - 1);
-                        this.#selectedDates[idx] = this.#applyTimeToDate(this.#selectedDates[idx]);
-                    } else {
-                        this.#selectedDates = this.#selectedDates.map(date => this.#applyTimeToDate(date));
-                    }
+                    this.#selectedDates = this.#selectedDates.map(date => this.#applyTimeToDate(date));
                     this.#notifySelectionChange();
                     this.#updateInputValue();
-                    if (this.#isRangeTimeMode()) this.#paintRangeSelection();
                 }
             });
         }
@@ -2575,6 +2519,7 @@ var RollDate = (function () {
                 mode: 'auto',
                 theme: 'main',
                 startWeekFromMonday: true,
+                showWeekNumbers: false,
                 selectType: 'single',
                 monthsNames: ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'],
                 monthsShortNames: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
@@ -2657,11 +2602,6 @@ var RollDate = (function () {
                 );
             }
 
-            // Range + time: keep popup open while picking endpoints; inputs update live; close via outside click / Apply if provided.
-            if (this.options.selectType === 'range' && this.options.enableTime) {
-                this.options.closeOnSelect = false;
-            }
-
             this.#init();
             RollDate.#instances.add(this);
         }
@@ -2706,9 +2646,6 @@ var RollDate = (function () {
                 const timePosition = this.options.timePosition === 'bottom' ? 'bottom' : 'right';
                 this.$container.classList.add(`RollDate__time-position_${timePosition}`);
             }
-            if (this.#isRangeTimeMode()) {
-                this.$container.classList.add('RollDate__has-range-time');
-            }
             if (this.options.footerButtons?.length) {
                 this.$container.classList.add('RollDate__has-footer');
             }
@@ -2717,6 +2654,8 @@ var RollDate = (function () {
                 container: this.$container,
                 trigger: this.$trigger,
                 startWeekFromMonday: this.options.startWeekFromMonday,
+                showWeekNumbers: this.options.showWeekNumbers,
+                selectType: this.options.selectType,
                 monthsNames: this.options.monthsNames,
                 monthsShortNames: this.options.monthsShortNames,
                 weekDays: this.options.weekDaysNames,
@@ -2739,7 +2678,6 @@ var RollDate = (function () {
                 $page_switcher: this.$container.querySelectorAll('.RollDate__calendar__button'),
                 $footer_buttons: this.$container.querySelector('.RollDate__footer__buttons'),
                 $time: this.$container.querySelector('.RollDate__time'),
-                $timeEndpointLabel: this.$container.querySelector('.RollDate__time-endpoint'),
             };
 
             this.#initFooterButtons();
@@ -2747,7 +2685,6 @@ var RollDate = (function () {
             if (this.options.enableTime && this.dom.$time) {
                 this.#initTimePicker();
             }
-            this.#updateRangeTimeLabel();
 
             this.virtualizer = new Virtualizer(this);
 
@@ -2849,7 +2786,8 @@ var RollDate = (function () {
                         days,
                         this.#selectedDates,
                         this.options.selectType,
-                        date => this.#getHighlightMeta(date)
+                        date => this.#getHighlightMeta(date),
+                        this.#viewMonthContext()
                     );
                     this.#syncDayTabindex({ focus: false });
                     break
@@ -2948,6 +2886,117 @@ var RollDate = (function () {
                     }
                 }
             });
+
+            this.#syncWeekNumberActive();
+        }
+
+        #syncWeekNumberActive() {
+            if (!this.options.showWeekNumbers || this.period !== 'day') return
+
+            const year = this.data.current_year;
+            const month = this.data.current_month;
+
+            this.dom.$days_block?.querySelectorAll('.RollDate__calendar__weeknum').forEach(weeknum => {
+                const dayEls = this.#weekDayElements(weeknum);
+                const rawParts = weeknum.dataset.weekParts;
+
+                if (rawParts) {
+                    let parts;
+                    try {
+                        parts = JSON.parse(rawParts);
+                    } catch {
+                        parts = null;
+                    }
+
+                    if (Array.isArray(parts) && parts.length) {
+                        const activePart = parts.find(part =>
+                            dayEls.some(dayEl =>
+                                Number(dayEl.dataset.year) === Number(part.year)
+                                && Number(dayEl.dataset.year) === year
+                                && Number(dayEl.dataset.month) === month
+                            )
+                        );
+                        const shown = activePart
+                            || parts.find(part => Number(part.year) === year)
+                            || parts[0];
+
+                        if (weeknum.textContent !== shown.text) {
+                            weeknum.textContent = shown.text;
+                        }
+                        if (weeknum.hasAttribute('aria-label')) {
+                            weeknum.setAttribute('aria-label', `Select week ${shown.text}`);
+                        }
+                        weeknum.classList.toggle('RollDate__calendar__weeknum--active', Boolean(activePart));
+                        return
+                    }
+                }
+
+                const touches = dayEls.some(dayEl =>
+                    Number(dayEl.dataset.year) === year && Number(dayEl.dataset.month) === month
+                );
+                weeknum.classList.toggle('RollDate__calendar__weeknum--active', touches);
+            });
+        }
+
+        #weekDayElements(weeknumEl) {
+            const days = [];
+            let el = weeknumEl?.nextElementSibling;
+            while (el && days.length < 7) {
+                if (el.classList.contains('RollDate__calendar__day')) days.push(el);
+                else if (el.classList.contains('RollDate__calendar__weeknum')) break
+                el = el.nextElementSibling;
+            }
+            return days
+        }
+
+        #selectWeekFromWeeknum(weeknumEl) {
+            const dayEls = this.#weekDayElements(weeknumEl);
+            if (dayEls.length < 7) return
+
+            if (this.options.selectType === 'range') {
+                const start = this.#applyTimeToDate(this.#dayFromElement(dayEls[0]));
+                const end = this.#applyTimeToDate(this.#dayFromElement(dayEls[6]));
+                this.#selectedDates = [start, end];
+                this.#paintRangeSelection();
+                this.#notifySelectionChange();
+                this.#updateInputValue();
+                this.#activeDateStamp = this.#toDateStamp(start);
+                this.#syncDayTabindex({ focus: false });
+                if (this.mode === 'popup' && this.options.closeOnSelect) {
+                    this.close({ restoreFocus: true });
+                }
+                return
+            }
+
+            if (this.options.selectType === 'multi') {
+                const enabledDates = dayEls
+                    .filter(dayEl => !dayEl.classList.contains('RollDate__calendar__day--disabled'))
+                    .map(dayEl => this.#applyTimeToDate(this.#dayFromElement(dayEl)));
+                if (!enabledDates.length) return
+
+                const stamps = enabledDates.map(date => this.#toDateStamp(date));
+                const selected = new Set(this.#selectedDates.map(date => this.#toDateStamp(date)));
+                const allSelected = stamps.every(stamp => selected.has(stamp));
+
+                if (allSelected) {
+                    const remove = new Set(stamps);
+                    this.#selectedDates = this.#selectedDates.filter(date => !remove.has(this.#toDateStamp(date)));
+                } else {
+                    for (const date of enabledDates) {
+                        const stamp = this.#toDateStamp(date);
+                        if (!selected.has(stamp)) {
+                            this.#selectedDates.push(date);
+                            selected.add(stamp);
+                        }
+                    }
+                }
+
+                this.#paintMultiSelection();
+                this.#notifySelectionChange();
+                this.#updateInputValue();
+                this.#activeDateStamp = this.#toDateStamp(enabledDates[0]);
+                this.#syncDayTabindex({ focus: false });
+            }
         }
 
         #attachEvents() {
@@ -3043,7 +3092,14 @@ var RollDate = (function () {
                 e.stopPropagation();
 
                 const $view_clicker = e.target.closest('[data-click]');
+                const $weeknum = e.target.closest('.RollDate__calendar__weeknum--selectable');
                 const $day = e.target.closest('[data-day]');
+
+                if ($weeknum) {
+                    this.#selectWeekFromWeeknum($weeknum);
+                    this.scroll.resetMinScroll();
+                    return
+                }
 
                 if ($view_clicker) {
                     if (
@@ -3084,16 +3140,56 @@ var RollDate = (function () {
                     }
 
                     if (this.options.selectType === 'range') {
-                        const shouldClose = this.#handleRangeDayClick(date);
+                        const clickStamp = this.#toDateStamp(date);
+                        const isClickInRange = this.#selectedDates.length === 2 &&
+                            clickStamp >= this.#toDateStamp(this.#selectedDates[0]) &&
+                            clickStamp <= this.#toDateStamp(this.#selectedDates[1]);
+
+                        if (this.#selectedDates.length === 2 && !isClickInRange) {
+                            this.#clearRangeSelection();
+                        }
+
+                        if (this.#selectedDates.length === 0) {
+                            this.#selectedDates = [date];
+                            $day.classList.add('RollDate__calendar__day--range-first');
+                        } else {
+                            const firstDate = this.#selectedDates[0];
+                            const firstStamp = this.#toDateStamp(firstDate);
+                            if (clickStamp > firstStamp) {
+                                this.#selectedDates = [firstDate, date];
+
+                                this.$container.querySelectorAll('[data-day]').forEach(dayEl => {
+                                    const dayDate = new Date(
+                                        Number(dayEl.dataset.year),
+                                        Number(dayEl.dataset.month),
+                                        Number(dayEl.dataset.day)
+                                    );
+                                    const stamp = this.#toDateStamp(dayDate);
+
+                                    if (stamp === firstStamp) {
+                                        dayEl.classList.add('RollDate__calendar__day--range-first');
+                                    } else if (stamp === clickStamp) {
+                                        dayEl.classList.add('RollDate__calendar__day--range-last');
+                                    } else if (stamp > firstStamp && stamp < clickStamp) {
+                                        dayEl.classList.add('RollDate__calendar__day--range-selected');
+                                    }
+                                });
+                            } else if (clickStamp < firstStamp) {
+                                this.#selectedDates = [date];
+                                $day.classList.add('RollDate__calendar__day--range-first');
+
+                                this.$container.querySelector('.RollDate__calendar__day--range-first:not([data-day="' + date.getDate() + '"])')
+                                    ?.classList.remove('RollDate__calendar__day--range-first');
+                            }
+                        }
 
                         this.#syncPresetState();
                         this.options.selectDate([...this.#selectedDates]);
                         this.#updateInputValue();
                         this.#activeDateStamp = this.#toDateStamp(date);
                         this.#syncDayTabindex({ focus: false });
-                        this.#paintRangeSelection();
 
-                        if (shouldClose) {
+                        if (this.mode === 'popup' && this.#selectedDates.length === 2 && this.options.closeOnSelect) {
                             this.close({ restoreFocus: true });
                         }
                     }
@@ -3530,6 +3626,10 @@ var RollDate = (function () {
             }
         }
 
+        #viewMonthContext() {
+            return this.getViewMonth()
+        }
+
         /** First day of the month currently shown in the calendar. */
         getViewDate() {
             const { year, month } = this.getViewMonth();
@@ -3710,40 +3810,21 @@ var RollDate = (function () {
                 this.#selectedDates = [this.#applyTimeToDate(normalized)];
             } else if (this.options.selectType === 'range') {
                 const raw = Array.isArray(value) ? value : [value];
-                const entries = raw.map((item) => {
-                    const day = this.#normalizeDateInput(item);
-                    if (!day) return null
-                    const clamped = this.#clampDateToRange(day, this.options.minDate, this.options.maxDate);
-                    if (this.#isDateDisabled(clamped)) return null
-                    return {
-                        day: clamped,
-                        source: item
-                    }
-                }).filter(Boolean);
+                const parsed = raw
+                    .map(item => this.#normalizeDateInput(item))
+                    .filter(Boolean)
+                    .map(date => this.#clampDateToRange(date, this.options.minDate, this.options.maxDate))
+                    .filter(date => !this.#isDateDisabled(date));
 
-                if (!entries.length) return false
+                if (!parsed.length) return false
 
-                let startEntry = entries[0];
-                let endEntry = entries.length > 1 ? entries[1] : entries[0];
-                if (this.#toDateStamp(startEntry.day) > this.#toDateStamp(endEntry.day)) {
-                    [startEntry, endEntry] = [endEntry, startEntry];
-                }
+                let start = parsed[0];
+                let end = parsed.length > 1 ? parsed[1] : parsed[0];
+                if (start > end) [start, end] = [end, start];
 
-                if (this.#isRangeTimeMode()) {
-                    const start = this.#preserveIncomingTime(startEntry.day, startEntry.source);
-                    const end = entries.length > 1
-                        ? this.#preserveIncomingTime(endEntry.day, endEntry.source)
-                        : start;
-                    this.#selectedDates = entries.length > 1 ? [start, end] : [start];
-                    this.#rangeTimeFocus = 'start';
-                    this.#syncTimePickerFromFocus();
-                } else {
-                    this.#selectedDates = entries.length > 1
-                        ? [this.#applyTimeToDate(startEntry.day), this.#applyTimeToDate(endEntry.day)]
-                        : [this.#applyTimeToDate(startEntry.day)];
-                }
-                // Programmatic value is complete — next click adjusts end (or restarts if earlier).
-                this.#rangeAwaitingEndClick = false;
+                this.#selectedDates = parsed.length > 1
+                    ? [this.#applyTimeToDate(start), this.#applyTimeToDate(end)]
+                    : [this.#applyTimeToDate(start)];
             } else {
                 const raw = Array.isArray(value) ? value : [value];
                 const parsed = raw
@@ -3792,40 +3873,27 @@ var RollDate = (function () {
                 dayEl.classList.remove(
                     'RollDate__calendar__day--range-first',
                     'RollDate__calendar__day--range-last',
-                    'RollDate__calendar__day--range-selected',
-                    'RollDate__calendar__day--range-time-active',
-                    'RollDate__calendar__day--range-same-day'
+                    'RollDate__calendar__day--range-selected'
                 );
             });
             this.#syncPresetState();
-            this.#updateRangeTimeLabel();
 
             if (!this.#selectedDates.length) return
 
             const firstStamp = this.#toDateStamp(this.#selectedDates[0]);
 
             if (this.#selectedDates.length === 1) {
-                const el = this.#findDayElement(this.#selectedDates[0]);
-                el?.classList.add('RollDate__calendar__day--range-first');
-                if (this.#isRangeTimeMode() && this.#rangeTimeFocus === 'start') {
-                    el?.classList.add('RollDate__calendar__day--range-time-active');
-                }
+                this.#findDayElement(this.#selectedDates[0])
+                    ?.classList.add('RollDate__calendar__day--range-first');
                 return
             }
 
             const endStamp = this.#toDateStamp(this.#selectedDates[1]);
-            const sameDay = firstStamp === endStamp;
 
             this.$container.querySelectorAll('[data-day]').forEach(dayEl => {
                 const stamp = this.#dayElementStamp(dayEl);
 
-                if (sameDay && stamp === firstStamp) {
-                    dayEl.classList.add(
-                        'RollDate__calendar__day--range-first',
-                        'RollDate__calendar__day--range-last',
-                        'RollDate__calendar__day--range-same-day'
-                    );
-                } else if (stamp === firstStamp) {
+                if (stamp === firstStamp) {
                     dayEl.classList.add('RollDate__calendar__day--range-first');
                 } else if (stamp === endStamp) {
                     dayEl.classList.add('RollDate__calendar__day--range-last');
@@ -3833,12 +3901,6 @@ var RollDate = (function () {
                     dayEl.classList.add('RollDate__calendar__day--range-selected');
                 }
             });
-
-            if (this.#isRangeTimeMode()) {
-                const activeDate = this.#selectedDates[this.#rangeTimeIndex()] || this.#selectedDates[0];
-                this.#findDayElement(activeDate)
-                    ?.classList.add('RollDate__calendar__day--range-time-active');
-            }
         }
 
         #paintSingleSelection() {
@@ -3877,14 +3939,11 @@ var RollDate = (function () {
 
         #clearRangeSelection() {
             this.#selectedDates = [];
-            this.#rangeAwaitingEndClick = false;
             this.$container.querySelectorAll('[data-day]').forEach(item => {
                 item.classList.remove(
                     'RollDate__calendar__day--range-first',
                     'RollDate__calendar__day--range-last',
-                    'RollDate__calendar__day--range-selected',
-                    'RollDate__calendar__day--range-time-active',
-                    'RollDate__calendar__day--range-same-day'
+                    'RollDate__calendar__day--range-selected'
                 );
             });
         }
@@ -3997,14 +4056,6 @@ var RollDate = (function () {
                 this.#focusReturnEl = this.$startInput || this.$trigger;
             }
 
-            if (this.#isRangeTimeMode()) {
-                if (this.$endInput && this.#focusReturnEl === this.$endInput && this.#selectedDates.length > 1) {
-                    this.#setRangeTimeFocus('end', { paint: false });
-                } else {
-                    this.#setRangeTimeFocus('start', { paint: false });
-                }
-            }
-
             if (this.mode === 'popup') {
                 this.#closeOtherPopups();
             }
@@ -4019,20 +4070,15 @@ var RollDate = (function () {
                 if (this.#firstOpen) {
                     this.#scrollToStartDate();
                     this.#firstOpen = false;
-                    requestAnimationFrame(() => {
-                        this.#syncDayTabindex({ focus: true });
-                        if (this.#isRangeTimeMode()) this.#paintRangeSelection();
-                    });
+                    requestAnimationFrame(() => this.#syncDayTabindex({ focus: true }));
                 } else {
                     this.#focusAfterView = true;
                     this.#updateView(this.#viewNumber);
-                    if (this.#isRangeTimeMode()) this.#paintRangeSelection();
                 }
             } else {
                 if (!this.dom?.$body) {
                     this.#updateView(this.#viewNumber);
                 }
-                if (this.#isRangeTimeMode()) this.#paintRangeSelection();
             }
 
             if (!wasOpen) {
@@ -4044,7 +4090,6 @@ var RollDate = (function () {
         }
 
         close(opts = {}) {
-            this.#normalizeRangeTimeBeforeClose();
             const wasOpen = this.$container.style.display !== 'none';
             this.$container.style.display = 'none';
             if (this.mode === 'popup') {
@@ -4094,22 +4139,7 @@ var RollDate = (function () {
             if (this.options.selectType === 'single') {
                 this.#selectedDates = [selected];
             } else if (this.options.selectType === 'range') {
-                if (this.#isRangeTimeMode() && this.#selectedDates.length > 0) {
-                    const idx = Math.min(this.#rangeTimeIndex(), this.#selectedDates.length - 1);
-                    this.#selectedDates[idx] = selected;
-                    // Keep chronological order of day stamps when both ends exist.
-                    if (this.#selectedDates.length === 2) {
-                        const a = this.#selectedDates[0];
-                        const b = this.#selectedDates[1];
-                        if (this.#toDateStamp(a) > this.#toDateStamp(b)) {
-                            this.#selectedDates = [b, a];
-                            this.#rangeTimeFocus = this.#rangeTimeFocus === 'end' ? 'start' : 'end';
-                        }
-                    }
-                } else {
-                    this.#selectedDates = [selected];
-                    if (this.#isRangeTimeMode()) this.#rangeTimeFocus = 'start';
-                }
+                this.#selectedDates = [selected];
             } else if (this.options.selectType === 'multi') {
                 const selectedStamp = this.#toDateStamp(selected);
                 const exists = this.#selectedDates.some(d => this.#toDateStamp(d) === selectedStamp);
@@ -4119,7 +4149,6 @@ var RollDate = (function () {
             this.#updateView(this.#viewNumber);
             this.#notifySelectionChange();
             this.#updateInputValue();
-            if (this.#isRangeTimeMode()) this.#paintRangeSelection();
 
             if (this.mode === 'popup' && this.options.closeOnSelect && this.options.selectType === 'single') {
                 this.close({ restoreFocus: true });
@@ -4135,11 +4164,6 @@ var RollDate = (function () {
                 this.#selectedDates = [];
                 this.$container.querySelectorAll('[data-day].RollDate__calendar__day--selected')
                     .forEach(el => el.classList.remove('RollDate__calendar__day--selected'));
-            }
-
-            if (this.#isRangeTimeMode()) {
-                this.#rangeTimeFocus = 'start';
-                this.#updateRangeTimeLabel();
             }
 
             this.#notifySelectionChange();
